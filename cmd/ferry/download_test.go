@@ -282,3 +282,160 @@ func TestDefaultOutputDir(t *testing.T) {
 		t.Fatalf("digest dir = %q", got)
 	}
 }
+
+func TestMirrorReference(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	tests := []struct {
+		name   string
+		ref    string
+		mirror string
+		want   string
+		scheme string
+	}{
+		{
+			name:   "host and port",
+			ref:    "ghanad/ferry:job-1",
+			mirror: "https://nexus.example.com:8082",
+			want:   "nexus.example.com:8082/ghanad/ferry:job-1",
+			scheme: "https",
+		},
+		{
+			name:   "official image gets library prefix",
+			ref:    "nginx:latest",
+			mirror: "https://nexus.example.com:8082",
+			want:   "nexus.example.com:8082/library/nginx:latest",
+			scheme: "https",
+		},
+		{
+			name:   "path prefix",
+			ref:    "ghanad/ferry:job-1",
+			mirror: "https://nexus.example.com/repository/docker-hub",
+			want:   "nexus.example.com/repository/docker-hub/ghanad/ferry:job-1",
+			scheme: "https",
+		},
+		{
+			name:   "plain http",
+			ref:    "ghanad/ferry:job-1",
+			mirror: "http://nexus.example.com:8082",
+			want:   "nexus.example.com:8082/ghanad/ferry:job-1",
+			scheme: "http",
+		},
+		{
+			name:   "digest preserved",
+			ref:    "ghanad/ferry@" + digest,
+			mirror: "nexus.example.com:8082",
+			want:   "nexus.example.com:8082/ghanad/ferry@" + digest,
+			scheme: "https",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ref, err := name.ParseReference(tc.ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := mirrorReference(ref, tc.mirror)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Name() != tc.want {
+				t.Fatalf("mirrorReference(%q, %q) = %q, want %q", tc.ref, tc.mirror, got.Name(), tc.want)
+			}
+			if scheme := got.Context().Registry.Scheme(); scheme != tc.scheme {
+				t.Fatalf("scheme = %q, want %q", scheme, tc.scheme)
+			}
+		})
+	}
+}
+
+func TestMirrorReferenceRejectsInvalidMirror(t *testing.T) {
+	ref, err := name.ParseReference("ghanad/ferry:job-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mirror := range []string{"https://", "bad host", "https://nexus.example.com:port"} {
+		if _, err := mirrorReference(ref, mirror); err == nil {
+			t.Fatalf("mirrorReference(%q) succeeded, want an error", mirror)
+		}
+	}
+}
+
+func TestMirrorFromDaemonJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		want string
+	}{
+		{"mirror", `{"registry-mirrors":["https://nexus.example.com:8082"]}`, "https://nexus.example.com:8082"},
+		{"first non-empty", `{"registry-mirrors":[" ", "https://nexus.example.com:8082"]}`, "https://nexus.example.com:8082"},
+		{"empty list", `{"registry-mirrors":[]}`, ""},
+		{"other keys", `{"insecure-registries":["nexus:5000"]}`, ""},
+		{"invalid json", `not json`, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mirrorFromDaemonJSON([]byte(tc.data)); got != tc.want {
+				t.Fatalf("mirrorFromDaemonJSON(%q) = %q, want %q", tc.data, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMirrorFromConfig(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		want string
+	}{
+		{"mirror", "mirror = https://nexus.example.com:8082\n", "https://nexus.example.com:8082"},
+		{"spaces", "  mirror=http://nexus:8082  \n", "http://nexus:8082"},
+		{"comments", "# config\n\nmirror = http://nexus:8082\n", "http://nexus:8082"},
+		{"other keys", "platform = linux/arm64\nmirror = http://nexus:8082\n", "http://nexus:8082"},
+		{"missing", "platform = linux/arm64\n", ""},
+		{"empty value", "mirror =\n", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mirrorFromConfig([]byte(tc.data)); got != tc.want {
+				t.Fatalf("mirrorFromConfig(%q) = %q, want %q", tc.data, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestConfigMirrorUsesFERRYCONFIG(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(path, []byte("mirror = http://nexus:8082\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FERRY_CONFIG", path)
+	if got := configMirror(); got != "http://nexus:8082" {
+		t.Fatalf("configMirror() = %q, want %q", got, "http://nexus:8082")
+	}
+}
+
+func TestDownloadUsesRegistryMirror(t *testing.T) {
+	plain := []byte("mirrored\n")
+	files := []imageFile{
+		{name: "notes.txt", data: plain},
+		{name: "SHA256SUMS", data: []byte(shaLine(plain, "notes.txt"))},
+	}
+	ref := pushImage(t, tarLayer(t, files))
+	mirror := ref.Context().RegistryStr()
+
+	out := filepath.Join(t.TempDir(), "out")
+	// The original reference is Docker Hub; the mirror serves the same
+	// repository path, which is how Docker's registry-mirrors behaves.
+	if err := downloadCommand([]string{
+		"--mirror", mirror, "--dir", out, "index.docker.io/ferry/test:job-test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(out, "notes.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, plain) {
+		t.Fatalf("notes.txt = %q, want %q", got, plain)
+	}
+}

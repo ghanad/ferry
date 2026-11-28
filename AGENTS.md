@@ -299,7 +299,14 @@ Treat it as a versioned format.
   `/data` with `docker cp` and runs `ferry unpack` for `.gz`/`.ferry` files.
   `ferry unpack` supports `--passphrase`, `--dir`, `--verify-only`, and
   `--force`; `ferry download` adds `--platform`, `--username`, `--password`,
-  `--insecure`, and `--dir` (default: the image tag).
+  `--insecure`, `--dir` (default: the image tag), `--mirror`, and `--no-mirror`.
+  Docker Hub pulls may use a registry mirror from `--mirror`,
+  `FERRY_REGISTRY_MIRROR`, the `mirror` key in the optional CLI config file
+  (`~/.config/ferry/config`, `/etc/ferry/ferry.conf`, or `FERRY_CONFIG`), or the
+  first `registry-mirrors` entry in Docker's `daemon.json` (read-only; no daemon
+  or socket is used). The server still reads environment variables only; the
+  CLI config file is never consulted by the web process. Mirrors apply only to
+  Docker Hub references and must serve the same repository path.
 - `ferry download` is CLI-only. It must never be exposed through the web API,
   and it must reject tar entries outside `data/`, absolute paths, `..`
   components, and links before writing anything.

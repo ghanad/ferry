@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -35,6 +36,8 @@ func downloadCommand(args []string) error {
 		username   = fs.String("username", "", "registry username (default: DOCKERHUB_USERNAME, then the Docker config)")
 		password   = fs.String("password", "", "registry password or token (default: DOCKERHUB_TOKEN, then the Docker config)")
 		insecure   = fs.Bool("insecure", false, "allow a plain-HTTP registry (local testing only)")
+		mirror     = fs.String("mirror", "", "registry mirror for Docker Hub pulls (default: FERRY_REGISTRY_MIRROR, the Ferry config file, then the Docker daemon.json)")
+		noMirror   = fs.Bool("no-mirror", false, "ignore any configured registry mirror and pull from Docker Hub directly")
 	)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -57,6 +60,30 @@ func downloadCommand(args []string) error {
 	plat, err := v1.ParsePlatform(*platform)
 	if err != nil {
 		return fmt.Errorf("invalid --platform %q: %w", *platform, err)
+	}
+
+	// A registry mirror is only meaningful for Docker Hub, exactly like
+	// Docker's own registry-mirrors setting. Explicit --mirror wins over the
+	// environment, which wins over the Docker daemon configuration.
+	pullRef := ref
+	if !*noMirror && isDockerHub(ref.Context().RegistryStr()) {
+		mirrorURL := strings.TrimSpace(*mirror)
+		if mirrorURL == "" {
+			mirrorURL = strings.TrimSpace(os.Getenv("FERRY_REGISTRY_MIRROR"))
+		}
+		if mirrorURL == "" {
+			mirrorURL = configMirror()
+		}
+		if mirrorURL == "" {
+			mirrorURL = dockerConfigMirror()
+		}
+		if mirrorURL != "" {
+			pullRef, err = mirrorReference(ref, mirrorURL)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Using registry mirror %s\n", mirrorURL)
+		}
 	}
 
 	outDir := *dir
@@ -110,10 +137,10 @@ func downloadCommand(args []string) error {
 		remoteOpts = append(remoteOpts, remote.WithAuthFromKeychain(authn.DefaultKeychain))
 	}
 
-	fmt.Printf("Pulling %s (%s)...\n", ref.Name(), plat.String())
-	img, err := remote.Image(ref, remoteOpts...)
+	fmt.Printf("Pulling %s (%s)...\n", pullRef.Name(), plat.String())
+	img, err := remote.Image(pullRef, remoteOpts...)
 	if err != nil {
-		return fmt.Errorf("pull %s: %w%s", ref.Name(), err, authHint(err))
+		return fmt.Errorf("pull %s: %w%s", pullRef.Name(), err, pullHint(err))
 	}
 	if digest, err := img.Digest(); err == nil {
 		fmt.Printf("Image digest: %s\n", digest)
@@ -170,6 +197,145 @@ func defaultOutputDir(ref name.Reference) string {
 	return strings.ReplaceAll(ref.Identifier(), ":", "-")
 }
 
+// isDockerHub reports whether registry is one of the names Docker Hub answers
+// to. Registry mirrors, like Docker's own, only apply to Docker Hub.
+func isDockerHub(registry string) bool {
+	switch registry {
+	case "index.docker.io", "docker.io", "registry-1.docker.io":
+		return true
+	}
+	return false
+}
+
+// mirrorReference rewrites a Docker Hub reference onto a registry mirror. The
+// mirror may be "host[:port]", "https://host[:port][/prefix]", or
+// "http://host[:port][/prefix]"; the optional path prefix supports registries
+// such as Nexus that expose a repository under a URL path. The tag or digest is
+// preserved.
+func mirrorReference(ref name.Reference, mirror string) (name.Reference, error) {
+	mirror = strings.TrimSpace(mirror)
+	insecure := false
+	switch {
+	case strings.HasPrefix(mirror, "http://"):
+		insecure = true
+		mirror = strings.TrimPrefix(mirror, "http://")
+	case strings.HasPrefix(mirror, "https://"):
+		mirror = strings.TrimPrefix(mirror, "https://")
+	}
+	mirror = strings.TrimSuffix(mirror, "/")
+	host, prefix, _ := strings.Cut(mirror, "/")
+	if host == "" {
+		return nil, fmt.Errorf("invalid registry mirror %q", mirror)
+	}
+
+	opts := []name.Option{}
+	if insecure {
+		opts = append(opts, name.Insecure)
+	}
+	reg, err := name.NewRegistry(host, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("invalid registry mirror %q: %w", mirror, err)
+	}
+
+	repoPath := ref.Context().RepositoryStr()
+	if prefix = strings.Trim(prefix, "/"); prefix != "" {
+		repoPath = prefix + "/" + repoPath
+	}
+	repo := reg.Repo(repoPath)
+	switch r := ref.(type) {
+	case name.Tag:
+		return repo.Tag(r.TagStr()), nil
+	case name.Digest:
+		return repo.Digest(r.DigestStr()), nil
+	}
+	return nil, fmt.Errorf("unsupported reference %q", ref.Name())
+}
+
+// dockerConfigMirror returns the first registry mirror from Docker's
+// daemon.json, if one is configured. It only reads the file; Ferry never talks
+// to the Docker daemon.
+func dockerConfigMirror() string {
+	paths := []string{"/etc/docker/daemon.json"}
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, ".docker", "daemon.json"))
+	}
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if mirror := mirrorFromDaemonJSON(data); mirror != "" {
+			return mirror
+		}
+	}
+	return ""
+}
+
+func mirrorFromDaemonJSON(data []byte) string {
+	var cfg struct {
+		RegistryMirrors []string `json:"registry-mirrors"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return ""
+	}
+	for _, mirror := range cfg.RegistryMirrors {
+		if m := strings.TrimSpace(mirror); m != "" {
+			return m
+		}
+	}
+	return ""
+}
+
+// configMirror returns the mirror from the optional Ferry CLI config file. The
+// server never reads this file; only CLI commands such as `ferry download` do.
+func configMirror() string {
+	for _, path := range cliConfigPaths() {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if mirror := mirrorFromConfig(data); mirror != "" {
+			return mirror
+		}
+	}
+	return ""
+}
+
+// cliConfigPaths lists the optional CLI config files in precedence order.
+// FERRY_CONFIG points at a single file and disables the defaults.
+func cliConfigPaths() []string {
+	if path := strings.TrimSpace(os.Getenv("FERRY_CONFIG")); path != "" {
+		return []string{path}
+	}
+	var paths []string
+	if dir := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); dir != "" {
+		paths = append(paths, filepath.Join(dir, "ferry", "config"))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, ".config", "ferry", "config"))
+	}
+	return append(paths, "/etc/ferry/ferry.conf")
+}
+
+// mirrorFromConfig parses a simple key=value config file. Only the "mirror" key
+// is recognized; blank lines and lines starting with '#' are ignored.
+func mirrorFromConfig(data []byte) string {
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(key) != "mirror" {
+			continue
+		}
+		if mirror := strings.TrimSpace(value); mirror != "" {
+			return mirror
+		}
+	}
+	return ""
+}
+
 // authHint turns a registry authorization failure into an actionable message
 // without ever printing the credentials.
 func authHint(err error) string {
@@ -177,6 +343,20 @@ func authHint(err error) string {
 	if strings.Contains(msg, "401") || strings.Contains(msg, "403") ||
 		strings.Contains(msg, "UNAUTHORIZED") || strings.Contains(msg, "DENIED") {
 		return " (private image? pass --username and --password, set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN, or run docker login first)"
+	}
+	return ""
+}
+
+// pullHint appends actionable advice for the two common failure modes: a
+// private image and a network that cannot reach Docker Hub directly.
+func pullHint(err error) string {
+	if hint := authHint(err); hint != "" {
+		return hint
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "dial tcp") || strings.Contains(msg, "lookup ") ||
+		strings.Contains(msg, "no such host") || strings.Contains(msg, "server misbehaving") {
+		return " (cannot reach Docker Hub; on an offline network use --mirror or FERRY_REGISTRY_MIRROR, for example a Nexus Docker proxy)"
 	}
 	return ""
 }

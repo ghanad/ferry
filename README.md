@@ -410,6 +410,29 @@ folder, `--verify-only` to stop after verification, and `--passphrase '...'` for
 non-interactive decryption. Nothing is written outside the destination folder,
 and no local image is kept.
 
+If the destination machine reaches Docker Hub through a registry mirror (for
+example a Nexus Docker proxy) instead of the internet directly, point Ferry at
+it:
+
+```bash
+ferry download --mirror https://nexus.example.com:8082 youruser/ferry:job-20261124-153012-a1b2
+# or, for every run in this shell:
+export FERRY_REGISTRY_MIRROR=https://nexus.example.com:8082
+# or, persistently for this user:
+mkdir -p ~/.config/ferry
+printf 'mirror = https://nexus.example.com:8082\n' >> ~/.config/ferry/config
+```
+
+The mirror is resolved in this order: `--mirror`, `FERRY_REGISTRY_MIRROR`, the
+`mirror` key in `~/.config/ferry/config` (or `/etc/ferry/ferry.conf`, or the file
+named by `FERRY_CONFIG`), then the first `registry-mirrors` entry from
+`/etc/docker/daemon.json` (or `~/.docker/daemon.json`), the same setting Docker
+uses. The mirror must serve Docker Hub under the same repository path
+(`<mirror>/youruser/ferry`); a Nexus Docker proxy repository on its own
+connector port works this way. Use `--no-mirror` to ignore a configured mirror,
+`--insecure` for a plain-HTTP mirror, and `--username`/`--password` for mirror
+credentials. Mirrors apply only to Docker Hub references.
+
 If you prefer Docker, the manual steps are:
 
 ```bash
@@ -718,6 +741,14 @@ fine-grained token with read-only access to the repository, add it to
 `/etc/ferry/ferry.env` as `GITHUB_TOKEN=...`, and restart Ferry. A `401` means
 the token is invalid or expired; a `403` mentioning the rate limit means too
 many unauthenticated requests were made.
+
+### `ferry download` fails with `lookup ... server misbehaving` or `dial tcp`
+
+The destination machine cannot resolve or reach `index.docker.io`. If it pulls
+through a registry mirror, pass `--mirror https://your-mirror:port` or set
+`FERRY_REGISTRY_MIRROR`; Ferry also reads `registry-mirrors` from Docker's
+`daemon.json`. Otherwise fix DNS on that machine (for example
+`resolvectl status` on Ubuntu) and retry.
 
 ### `ferry self-update` fails
 
