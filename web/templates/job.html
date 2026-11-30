@@ -91,7 +91,7 @@
 
       <div class="start-row">
         <button id="start-button" class="button button-primary button-large" type="button" disabled aria-describedby="start-hint">Start transfer</button>
-        <button id="discard-draft" class="button button-quiet js-discard-job" data-job-id="{{.JobID}}" type="button" disabled>Delete draft</button>
+        <button id="discard-draft" class="button button-danger js-discard-job" data-job-id="{{.JobID}}" type="button" disabled>Delete draft</button>
         <p id="start-hint" class="hint">Add at least one file or URL.</p>
       </div>
     </section>
@@ -131,7 +131,7 @@
       <button id="copy-commands" class="button" type="button">Copy commands</button>
       <p class="hint">Run <code>docker login</code> first if that machine is not logged in. The image is private, so the destination must have access to the same Docker Hub account. If the <code>ferry</code> binary is installed there, <code>ferry download &lt;image name&gt;</code> pulls, verifies, and unpacks in one step without Docker.</p>
       <p class="hint">Deleting this transfer removes the history record and the Docker Hub image tag. To keep the history but free registry storage, use <strong>Delete image</strong> on the History page.</p>
-      <button class="button button-quiet js-discard-job" data-job-id="{{.JobID}}" type="button">Delete this transfer</button>
+      <button class="button button-danger js-discard-job" data-job-id="{{.JobID}}" type="button">Delete this transfer</button>
       <h3>Log</h3>
       <pre id="done-log" class="log"></pre>
     </section>
@@ -141,7 +141,7 @@
       <h2>Transfer failed</h2>
       <p id="failure-message" class="alert alert-error" role="alert"></p>
       <p class="muted">The uploaded and downloaded files have already been deleted from the server. Fix the problem and create a new transfer, or delete this record.</p>
-      <button class="button button-quiet js-discard-job" data-job-id="{{.JobID}}" type="button">Delete this transfer</button>
+      <button class="button button-danger js-discard-job" data-job-id="{{.JobID}}" type="button">Delete this transfer</button>
       <h3>Log</h3>
       <pre id="failed-log" class="log"></pre>
     </section>
