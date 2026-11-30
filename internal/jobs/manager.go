@@ -282,24 +282,55 @@ func (m *Manager) Cancel(ctx context.Context, jobID string) error {
 	}
 }
 
-// Discard cancels a queued or running job (if needed), waits for the worker to
-// release it, and then deletes its database record and files. Waiting avoids a
-// race where the worker recreates a directory after the cleanup.
-func (m *Manager) Discard(ctx context.Context, jobID string) error {
+// Delete removes a job completely. It cancels the job if it is still queued or
+// running (waiting for the worker to release it), deletes its Docker Hub tag
+// when one was pushed, and then removes the database record and files.
+//
+// The tag is deleted before the record on purpose: the record is the only place
+// that remembers which tag belongs to the job, so deleting it first would orphan
+// the image on Docker Hub with no way to find it again. If tag deletion fails
+// the record is kept so the user can retry.
+func (m *Manager) Delete(ctx context.Context, jobID string) error {
+	if err := m.stopActive(ctx, jobID); err != nil {
+		return err
+	}
+	job, err := m.store.GetJob(ctx, jobID)
+	if errors.Is(err, db.ErrNotFound) {
+		m.removeJobDir(jobID)
+		m.forget(jobID)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if job.Image != "" && !job.ImageDeleted {
+		repo, tag, err := dockerhub.SplitImage(job.Image)
+		if err != nil {
+			return err
+		}
+		if err := m.hub.DeleteTag(ctx, repo, tag); err != nil {
+			return fmt.Errorf("delete Docker Hub tag %q: %w", job.Image, err)
+		}
+	}
+	return m.removeRecordAndFiles(ctx, jobID)
+}
+
+// stopActive cancels a queued or running job and waits for the worker to reach
+// a terminal state. It returns nil when the job is already terminal or gone.
+// Waiting avoids a race where the worker recreates a directory after cleanup.
+func (m *Manager) stopActive(ctx context.Context, jobID string) error {
 	deadline := time.Now().Add(discardTimeout)
 	cancelledState := ""
 	for {
 		job, err := m.store.GetJob(ctx, jobID)
 		if errors.Is(err, db.ErrNotFound) {
-			m.removeJobDir(jobID)
-			m.forget(jobID)
 			return nil
 		}
 		if err != nil {
 			return err
 		}
 		if !db.IsActive(job.State) {
-			break
+			return nil
 		}
 		if time.Now().After(deadline) {
 			return errors.New("the transfer did not stop in time; try again")
@@ -319,6 +350,9 @@ func (m *Manager) Discard(ctx context.Context, jobID string) error {
 		case <-time.After(discardPollInterval):
 		}
 	}
+}
+
+func (m *Manager) removeRecordAndFiles(ctx context.Context, jobID string) error {
 	if err := m.store.DeleteJob(ctx, jobID); err != nil {
 		return err
 	}

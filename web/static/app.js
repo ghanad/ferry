@@ -150,7 +150,7 @@
       button.addEventListener('click', async () => {
         const id = button.dataset.jobId;
         if (!id) return;
-        if (!window.confirm('Stop this transfer (if it is running) and delete its record and temporary files? This cannot be undone. A Docker Hub image tag is not deleted.')) return;
+        if (!window.confirm('Delete this transfer? If it is running it will be stopped. Its record, temporary files, and any Docker Hub image tag will be deleted. This cannot be undone.')) return;
         clearError();
         setBusy(button, true);
         try {
@@ -207,7 +207,7 @@
       button.addEventListener('click', async () => {
         const id = button.dataset.jobId;
         if (!id) return;
-        if (!window.confirm('Delete this history record? Any Docker Hub image tag is NOT deleted by this action.')) return;
+        if (!window.confirm('Delete this transfer? Its history record and its Docker Hub image tag will be deleted. This cannot be undone.')) return;
         clearError();
         setBusy(button, true);
         try {

@@ -274,17 +274,17 @@ func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request, _ *auth
 }
 
 // handleDiscardJob stops a transfer if it is still active and then removes its
-// record and temporary files. It is the "clean up" action for jobs that were
-// left behind when the browser was closed.
+// record, temporary files, and Docker Hub image tag. It is the "clean up"
+// action for jobs that were left behind when the browser was closed.
 func (s *Server) handleDiscardJob(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 	jobID := r.PathValue("jobID")
-	if err := s.jobs.Discard(r.Context(), jobID); err != nil {
+	if err := s.jobs.Delete(r.Context(), jobID); err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			jsonErrorMsg(w, http.StatusNotFound, "That transfer does not exist.")
 			return
 		}
-		s.logger.Error("discard job", "id", jobID, "error", err)
-		jsonErrorMsg(w, http.StatusInternalServerError, "Ferry could not clean up that transfer. Check the server logs.")
+		s.logger.Error("delete job", "id", jobID, "error", err)
+		jsonErrorMsg(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -498,22 +498,14 @@ func (s *Server) handleDeleteImage(w http.ResponseWriter, r *http.Request, _ *au
 
 func (s *Server) handleDeleteJob(w http.ResponseWriter, r *http.Request, _ *auth.Session) {
 	jobID := r.PathValue("jobID")
-	job, err := s.store.GetJob(r.Context(), jobID)
-	if err != nil {
-		s.jobStoreError(w, err)
+	if err := s.jobs.Delete(r.Context(), jobID); err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			jsonErrorMsg(w, http.StatusNotFound, "That transfer does not exist.")
+			return
+		}
+		s.logger.Error("delete job", "id", jobID, "error", err)
+		jsonErrorMsg(w, http.StatusBadRequest, err.Error())
 		return
-	}
-	if db.IsActive(job.State) {
-		jsonErrorMsg(w, http.StatusConflict, "A queued or running transfer cannot be deleted. Wait for it to finish.")
-		return
-	}
-	if err := s.store.DeleteJob(r.Context(), jobID); err != nil {
-		s.logger.Error("delete job record", "error", err)
-		jsonErrorMsg(w, http.StatusInternalServerError, "Could not delete the transfer record.")
-		return
-	}
-	if err := s.uploads.RemoveJobDir(jobID); err != nil {
-		s.logger.Error("remove deleted job directory", "error", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

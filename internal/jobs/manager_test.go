@@ -26,7 +26,7 @@ func newTestManager(t *testing.T) (*Manager, *db.Store) {
 	return New(&config.Config{DataDir: dir}, store, nil, nil, nil, logger), store
 }
 
-func TestDiscardQueuedJob(t *testing.T) {
+func TestDeleteQueuedJob(t *testing.T) {
 	m, store := newTestManager(t)
 	ctx := context.Background()
 	id := "20000000000000000000000000000001"
@@ -45,11 +45,11 @@ func TestDiscardQueuedJob(t *testing.T) {
 	}
 	m.setProgress(id, Progress{Text: "Queued"})
 
-	if err := m.Discard(ctx, id); err != nil {
+	if err := m.Delete(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.GetJob(ctx, id); !errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("GetJob after discard = %v, want ErrNotFound", err)
+		t.Fatalf("GetJob after delete = %v, want ErrNotFound", err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("job directory still exists: %v", err)
@@ -59,7 +59,7 @@ func TestDiscardQueuedJob(t *testing.T) {
 	}
 }
 
-func TestDiscardRunningJobWaitsForCancel(t *testing.T) {
+func TestDeleteRunningJobWaitsForCancel(t *testing.T) {
 	m, store := newTestManager(t)
 	ctx := context.Background()
 	id := "20000000000000000000000000000002"
@@ -78,15 +78,15 @@ func TestDiscardRunningJobWaitsForCancel(t *testing.T) {
 		}
 	})
 
-	if err := m.Discard(ctx, id); err != nil {
+	if err := m.Delete(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.GetJob(ctx, id); !errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("GetJob after discard = %v, want ErrNotFound", err)
+		t.Fatalf("GetJob after delete = %v, want ErrNotFound", err)
 	}
 }
 
-func TestDiscardTerminalAndMissingJob(t *testing.T) {
+func TestDeleteTerminalAndMissingJob(t *testing.T) {
 	m, store := newTestManager(t)
 	ctx := context.Background()
 	id := "20000000000000000000000000000003"
@@ -96,13 +96,41 @@ func TestDiscardTerminalAndMissingJob(t *testing.T) {
 	if _, err := store.Transition(ctx, id, db.StateDraft, db.StateFailed, "boom"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Discard(ctx, id); err != nil {
+	if err := m.Delete(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.GetJob(ctx, id); !errors.Is(err, db.ErrNotFound) {
-		t.Fatalf("GetJob after discard = %v, want ErrNotFound", err)
+		t.Fatalf("GetJob after delete = %v, want ErrNotFound", err)
 	}
-	if err := m.Discard(ctx, "20000000000000000000000000000004"); err != nil {
-		t.Fatalf("discard missing job = %v, want nil", err)
+	if err := m.Delete(ctx, "20000000000000000000000000000004"); err != nil {
+		t.Fatalf("delete missing job = %v, want nil", err)
+	}
+}
+
+// TestDeleteSkipsAlreadyDeletedTag verifies that Delete does not call the
+// Docker Hub client (nil here) when the job's tag was already deleted, and
+// still removes the record.
+func TestDeleteSkipsAlreadyDeletedTag(t *testing.T) {
+	m, store := newTestManager(t)
+	ctx := context.Background()
+	id := "20000000000000000000000000000005"
+	if _, err := store.CreateJob(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Transition(ctx, id, db.StateDraft, db.StateFailed, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetImage(ctx, id, "dev/ferry:job-20200101-000000-abcd"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetImageDeleted(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.Delete(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetJob(ctx, id); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("GetJob after delete = %v, want ErrNotFound", err)
 	}
 }

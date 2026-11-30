@@ -476,9 +476,12 @@ command is `sh`, base image is `busybox:stable`.
 
 - **Open** — return to a job.
 - **Cancel** — stop a queued or running job.
-- **Cancel & delete** — stop a queued or running job and remove its record.
+- **Cancel & delete** — stop a queued or running job and remove its record,
+  temporary files, and Docker Hub tag.
 - **Delete image** — remove the tag from Docker Hub, keep the history record.
-- **Delete record** — remove the SQLite record. It does **not** delete the tag.
+- **Delete transfer** — remove the SQLite record, temporary files, and the
+  Docker Hub tag. The tag is deleted first; if that fails the record is kept so
+  you can retry.
 - **Delete all images older than N days** — bulk-delete Docker Hub tags for
   finished jobs. History records stay.
 

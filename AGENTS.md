@@ -45,7 +45,8 @@ accurate, but do not turn it into developer documentation.
 - Optional gzip compression and optional AES-256-GCM passphrase encryption.
 - Builds a `busybox:stable`-based image with one layer per file, pushes it to a
   private Docker Hub repository, verifies the pushed digest, and records the tag.
-- Job history, cancel, delete image tag, delete record, retention cleanup.
+- Job history, cancel, delete image tag, delete transfer (record + tag),
+  retention cleanup.
 - Update check against GitHub Releases (`ferry check-update`) plus a cached
   "newer release" banner on the home page.
 - In-place self-update from the CLI (`sudo ferry self-update`): verifies the
@@ -218,9 +219,12 @@ Invariants:
   compare-and-set transitions. Only the worker uses `Store.SetState`.
 - Cancelling a queued job marks it failed immediately. Cancelling a running job
   cancels its context; the worker records `cancelled by user`.
-- `Manager.Discard` is the cleanup path: it cancels an active job, waits for it
-  to reach a terminal state, then deletes the record and job directory. It
-  never deletes the Docker Hub tag.
+- `Manager.Delete` is the cleanup path: it cancels an active job, waits for it
+  to reach a terminal state, deletes the Docker Hub tag (when one was pushed),
+  then deletes the record and job directory. The tag is deleted **before** the
+  record so a failed tag deletion keeps the record and can be retried instead
+  of orphaning the image. `Manager.DeleteImage` remains the "keep the record,
+  free registry storage" action.
 - On restart, `downloading`/`building`/`pushing` jobs are failed with
   `interrupted by restart`, their directories removed, and any recorded tag
   deleted. `queued` jobs are re-enqueued.
