@@ -472,6 +472,25 @@ Compressed files are stored as `<name>.gz`, encrypted files as
 `<name>.ferry`, and both as `<name>.gz.ferry`. Working directory is `/data`,
 command is `sh`, base image is `busybox:stable`.
 
+### Shell completion
+
+`ferry` can print a completion script for bash, zsh, or fish. Install it once
+on the machine where you run the CLI:
+
+```bash
+# bash
+ferry completion bash | sudo tee /etc/bash_completion.d/ferry >/dev/null
+
+# zsh (the target directory must be in $fpath)
+ferry completion zsh > "${fpath[1]}/_ferry"
+
+# fish
+ferry completion fish > ~/.config/fish/completions/ferry.fish
+```
+
+Open a new shell and press Tab after `ferry ` to list subcommands, or after
+`ferry download ` to list its flags.
+
 ### History page
 
 - **Open** — return to a job.

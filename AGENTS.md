@@ -83,6 +83,7 @@ accurate, but do not turn it into developer documentation.
 | Hash a password | `./ferry hash-password` |
 | Unpack already extracted files | `./ferry unpack --dir ./ferry-files` |
 | Pull an image and extract its files | `./ferry download <image>` |
+| Print a shell completion script | `./ferry completion bash` (also `zsh`, `fish`) |
 | Validate installer syntax | `bash -n deploy/install.sh` |
 
 The module is named `ferry` (not a URL). Import internal packages as

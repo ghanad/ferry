@@ -63,6 +63,12 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "completion":
+			if err := completionCommand(os.Args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "Completion failed: %v\n", err)
+				os.Exit(1)
+			}
+			return
 		case "--help", "-help", "help":
 			printUsage()
 			return
@@ -85,6 +91,7 @@ Usage:
   ferry unpack          verify, decrypt and decompress already extracted files
   ferry check-update    ask GitHub whether a newer release is available
   ferry self-update     download and install the newest release (run with sudo)
+  ferry completion SH   print a shell completion script (bash, zsh, or fish)
   ferry help            show this help
 
 The hash-password output is used as FERRY_PASSWORD_HASH in the environment file.
