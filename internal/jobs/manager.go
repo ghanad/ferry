@@ -758,28 +758,32 @@ func (m *Manager) downloadAll(ctx context.Context, jobID string) error {
 			return fmt.Errorf("download %s would exceed the %s job limit",
 				entry.URL, formatBytes(m.cfg.MaxTotalBytes))
 		}
-		// URL sizes are unknown until the download starts, so reserve up to
-		// 2 GiB (or the remaining quota, if smaller) before each download.
-		need := remaining
-		if need > 2<<30 {
-			need = 2 << 30
-		}
-		free, err := FreeDiskBytes(m.cfg.DataDir)
-		if err != nil {
-			return err
-		}
-		if free < need {
-			return fmt.Errorf("not enough free disk space to download %s: need about %s free, only %s is available in %s",
-				entry.URL, formatBytes(need), formatBytes(free), m.cfg.DataDir)
-		}
 		tempPath := filepath.Join(downloadDir, fmt.Sprintf("%d.part", entry.ID))
 		label := fmt.Sprintf("Downloading %s", entry.URL)
 		m.appendLog(ctx, jobID, label)
 		m.setProgress(jobID, Progress{Text: label})
+		// Check disk space only after the response headers arrive so a small
+		// URL download does not require a fixed multi-gigabyte reserve.
+		spaceCheck := func(contentLength int64) error {
+			free, err := FreeDiskBytes(m.cfg.DataDir)
+			if err != nil {
+				return err
+			}
+			need := DownloadFreeRequirement(contentLength)
+			if free >= need {
+				return nil
+			}
+			if contentLength < 0 {
+				return fmt.Errorf("not enough free disk space to download %s: need at least %s free, only %s is available in %s",
+					entry.URL, formatBytes(need), formatBytes(free), m.cfg.DataDir)
+			}
+			return fmt.Errorf("not enough free disk space to download %s: the file is %s and needs about %s free (1.5x), but only %s is available in %s",
+				entry.URL, formatBytes(contentLength), formatBytes(need), formatBytes(free), m.cfg.DataDir)
+		}
 		res, err := m.dl.Download(ctx, entry.URL, tempPath, remaining,
 			func(done, total int64) {
 				m.setProgress(jobID, Progress{Text: label, Done: done, Total: total})
-			})
+			}, spaceCheck)
 		if err != nil {
 			_ = os.Remove(tempPath)
 			if ctx.Err() != nil {

@@ -3,7 +3,11 @@
 (() => {
   const page = document.body.dataset.page;
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
-  const CHUNK_SIZE = 8 * 1024 * 1024;
+  // Start with 1 MiB chunks so default nginx (client_max_body_size 1m) works
+  // without configuration. If a proxy still answers HTTP 413, continueUpload
+  // halves the chunk size and retries from the same offset.
+  const DEFAULT_CHUNK_SIZE = 1 * 1024 * 1024;
+  const MIN_CHUNK_SIZE = 64 * 1024;
 
   class ApiError extends Error {
     constructor(message, status, data) {
@@ -299,6 +303,7 @@
     const base = `/api/jobs/${encodeURIComponent(jobId)}`;
     let latest = null;
     let active = null;
+    let chunkSize = DEFAULT_CHUNK_SIZE;
     let uploading = false;
     let polling = false;
     let sameOffsetRetries = 0;
@@ -719,12 +724,25 @@
 
       while (upload.received < upload.size) {
         const offset = upload.received;
-        const end = Math.min(offset + CHUNK_SIZE, upload.size);
+        const end = Math.min(offset + chunkSize, upload.size);
         const blob = upload.file.slice(offset, end);
         let result;
         try {
           result = await putChunkWithRetries(upload.id, offset, blob);
         } catch (err) {
+          // A reverse proxy such as nginx with its default client_max_body_size
+          // rejects the body before Ferry sees it. Retry with a smaller chunk
+          // from the same offset. Ferry's own JSON 413 is not a proxy limit.
+          const proxyTooLarge = err && err.status === 413 && !(err.data && err.data.error);
+          if (proxyTooLarge && blob.size > MIN_CHUNK_SIZE) {
+            chunkSize = Math.max(MIN_CHUNK_SIZE, Math.floor(blob.size / 2));
+            continue;
+          }
+          if (proxyTooLarge) {
+            const message = 'The server or reverse proxy rejected the upload as too large (HTTP 413). If Ferry is behind nginx, set client_max_body_size 0; (or at least 16m) and reload nginx.';
+            upload.error = message;
+            throw new Error(message);
+          }
           upload.error = err.message;
           throw err;
         }

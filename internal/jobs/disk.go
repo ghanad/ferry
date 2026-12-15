@@ -2,8 +2,13 @@ package jobs
 
 import (
 	"fmt"
+	"math"
 	"syscall"
 )
+
+// minUnknownDownloadFree is the minimum free space required before starting a
+// URL download whose size is not known from the response headers.
+const minUnknownDownloadFree = int64(64 << 20)
 
 // FreeDiskBytes returns available bytes for the filesystem containing path.
 func FreeDiskBytes(path string) (int64, error) {
@@ -35,6 +40,21 @@ func CheckDiskSpace(path string, total int64) error {
 			formatBytes(int64(required)), formatBytes(total), formatBytes(free), path)
 	}
 	return nil
+}
+
+// DownloadFreeRequirement returns how much free disk space a URL download
+// needs after its response headers arrive. A known length requires 1.5 times
+// the file size (layers are streamed, so no second copy is made). When the
+// server does not send Content-Length, a small safety margin is required.
+func DownloadFreeRequirement(contentLength int64) int64 {
+	if contentLength < 0 {
+		return minUnknownDownloadFree
+	}
+	extra := contentLength / 2
+	if contentLength > math.MaxInt64-extra {
+		return math.MaxInt64
+	}
+	return contentLength + extra
 }
 
 func formatBytes(n int64) string {

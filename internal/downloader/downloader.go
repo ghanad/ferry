@@ -101,10 +101,15 @@ func New() *Client {
 	return &Client{http: client}
 }
 
+// SpaceCheck is called after the response headers arrive and before any bytes
+// are written. contentLength is -1 when the server did not send one.
+type SpaceCheck func(contentLength int64) error
+
 // Download streams rawURL into destPath. destPath must not exist. The caller
 // must remove the destination on error. maxBytes is the remaining total quota.
+// Optional space checks reject the download before it consumes disk space.
 func (c *Client) Download(ctx context.Context, rawURL, destPath string, maxBytes int64,
-	progress func(done, total int64)) (Result, error) {
+	progress func(done, total int64), spaceChecks ...SpaceCheck) (Result, error) {
 
 	u, err := ValidateURL(rawURL)
 	if err != nil {
@@ -133,6 +138,14 @@ func (c *Client) Download(ctx context.Context, rawURL, destPath string, maxBytes
 	if resp.ContentLength > maxBytes {
 		return Result{}, fmt.Errorf("%w: server reports %d bytes but only %d bytes remain",
 			ErrTooLarge, resp.ContentLength, maxBytes)
+	}
+	for _, check := range spaceChecks {
+		if check == nil {
+			continue
+		}
+		if err := check(resp.ContentLength); err != nil {
+			return Result{}, err
+		}
 	}
 	filename := suggestedFilename(resp, u)
 

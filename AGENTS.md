@@ -39,7 +39,8 @@ accurate, but do not turn it into developer documentation.
 **Does:**
 
 - Single login user; signed session cookie; CSRF protection; login throttling.
-- Resumable chunked uploads (8 MiB chunks) with exact-offset resume.
+- Resumable chunked uploads (1 MiB chunks, halved down to 64 KiB on proxy
+  HTTP 413) with exact-offset resume.
 - SSRF-safe streaming downloads from public `http(s)` URLs.
 - Per-job size cap across uploads **plus** downloads.
 - Optional gzip compression and optional AES-256-GCM passphrase encryption.
@@ -626,10 +627,11 @@ Rules:
   `FERRY_PLATFORM`. Use unit tests for the format and note the limitation.
 - **No HTTP read/write timeouts by design.** Do not "fix" this; large transfers
   depend on it. Keep header and idle timeouts.
-- **8 MiB upload chunks.** Any reverse proxy must allow at least 16 MiB request
-  bodies and must not buffer or time out long requests. The supplied Caddyfile
-  is fine; nginx needs `client_max_body_size 0;` and
-  `proxy_request_buffering off;`.
+- **1 MiB upload chunks.** The frontend starts at 1 MiB and halves down to
+  64 KiB if a reverse proxy returns HTTP 413, so default nginx works out of the
+  box. Reverse proxies should still allow large bodies and must not buffer or
+  time out long requests. The supplied Caddyfile is fine; for nginx prefer
+  `client_max_body_size 0;` and `proxy_request_buffering off;`.
 - **`FERRY_COOKIE_SECURE=true` over plain HTTP breaks login** (the browser will
   not send the cookie). Use `false` for HTTP-only testing.
 - **`FERRY_TRUST_PROXY=true` is only safe behind a trusted proxy.** Otherwise a

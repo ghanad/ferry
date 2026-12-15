@@ -369,8 +369,9 @@ internet, and that no other web server owns those ports.
    queued or running, even if you closed the browser and came back later. Open
    it to see the live state again.
 2. Click **New transfer**.
-3. Add files by drag-and-drop or by choosing them. Files upload in 8 MiB chunks
-   and resume automatically after a short network interruption.
+3. Add files by drag-and-drop or by choosing them. Files upload in 1 MiB chunks
+   (halved automatically if a proxy returns HTTP 413) and resume automatically
+   after a short network interruption.
 4. Or paste one or more public `http://` / `https://` download URLs.
 5. Watch the total size. **Start transfer** is disabled when there is nothing
    added or the total exceeds the limit.
@@ -731,11 +732,14 @@ built with.
 
 ### Uploads fail, stall, or return 413
 
-- Ferry sends 8 MiB chunks. Any proxy in front of Ferry must allow at least
-  16 MiB request bodies and must not buffer or time out long requests.
+- Ferry starts with 1 MiB chunks and automatically halves them (down to 64 KiB)
+  when a reverse proxy answers HTTP 413. This is why nginx's default
+  `client_max_body_size 1m` used to reject a single 8 MB file.
 - With Caddy, the supplied `Caddyfile.example` needs no body-size change.
-- With nginx, set `client_max_body_size 0;` (or at least `16m`) and
-  `proxy_request_buffering off;`.
+- With nginx, it is still best to set `client_max_body_size 0;` and
+  `proxy_request_buffering off;` so large files upload in fewer requests. If
+  your `server` block sets a smaller `client_max_body_size`, raise it or remove
+  it, then run `sudo nginx -t && sudo systemctl reload nginx`.
 - When Ferry is served over HTTPS, set `FERRY_COOKIE_SECURE=true`. If you set it
   while using plain HTTP, the browser will not send the session cookie and login
   will loop. Set it back to `false` for HTTP-only testing.
